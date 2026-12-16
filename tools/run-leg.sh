@@ -7,7 +7,7 @@ CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
 name=${1:?need a log name}
 mode=${2:-}
 cd "$CLONE"
-eval "$(ports/tools/launcher-game.sh env stepcrafter)"
+# REMOVED launcher-game local path (GH-only 2026-12-15): hosted workflow sets env/builds — see gh-slice.sh
 extra=()
 game=$GAME
 case "$mode" in

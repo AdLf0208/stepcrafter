@@ -2,7 +2,7 @@
 # In-game check for Step Crafter (the SDK package, 0.2.9).
 #
 # This package is a native `.hmod`: the launcher compiles it into the game
-# (`ports/tools/launcher-game.sh build stepcrafter`), and the resulting binary carries the block,
+# (`ports/tools/gh-slice.sh prepare (hosted) stepcrafter`), and the resulting binary carries the block,
 # its block entity, its 27-slot inventory and the `/stepcrafter` commands. There is no `--dev-mod`
 # folder: the content travels inside the same package.
 #
@@ -113,8 +113,8 @@
 set -uo pipefail
 export LC_ALL=C
 
-CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
-PORT=$CLONE/ports/stepcrafter
+CLONE=${CLONE:-$PWD}
+PORT=${PORT:-$CLONE}
 CTL=${CTL:-}
 GAME=${GAME:-}
 CONTROL_GAME=${CONTROL_GAME:-}
@@ -123,6 +123,11 @@ RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}
 E2E_TMP=${E2E_TMP:-/tmp/opencode}
 mkdir -p "$E2E_TMP"
 SOCK=${SOCK:-$E2E_TMP/stepcrafter-e2e.sock}
+# Where harness screenshots land: the hosted workflow exports $SHOT_DIR as a
+# 1-day artifact for local read-open; a local run keeps them in the port's
+# evidence folder. Harness evidence only - never part of the package.
+SHOTS=${SHOT_DIR:-$PORT/../_shared/evidence/stepcrafter-e2e}
+mkdir -p "$SHOTS"
 SELFTEST=${SELFTEST:-0}
 KEEP=${KEEP:-0}
 WORLD=StepCrafterE2E
@@ -1419,7 +1424,7 @@ esac
 for _ in 1 2 3 4 5 6 7 8; do press_max_up; done
 for _ in 1 2 3 4; do press_min_up; done
 for _ in 1 2 3 4; do press_batch_up; done
-ctl screenshot "$PORT/../_shared/evidence/stepcrafter-e2e/screen-requester.png" >/dev/null 2>&1 || true
+ctl screenshot "$SHOTS/screen-requester.png" >/dev/null 2>&1 || true
 ctl close >/dev/null
 ctl wait 6
 SCREEN_SET=$(info 223 64 0)
@@ -1603,7 +1608,7 @@ case "$SCREEN_GUARD" in
 esac
 
 open_machine 225 64 0
-ctl screenshot "$PORT/../_shared/evidence/stepcrafter-e2e/screen-crafter.png" >/dev/null 2>&1 || true
+ctl screenshot "$SHOTS/screen-crafter.png" >/dev/null 2>&1 || true
 ctl close >/dev/null
 ctl wait 4
 
@@ -1822,7 +1827,7 @@ case "$GRID45" in
 esac
 # Evidence only: reopen the panel so the screenshot shows the 45 cells with the new icon.
 open_machine 225 64 0
-ctl screenshot "$PORT/../_shared/evidence/stepcrafter-e2e/screen-grid45.png" >/dev/null 2>&1 || true
+ctl screenshot "$SHOTS/screen-grid45.png" >/dev/null 2>&1 || true
 ctl close >/dev/null
 ctl wait 4
 
@@ -1862,19 +1867,33 @@ DIR_SUPPORT=200
 # re-give with a bounded retry; only the *placement* is retried, never the state assertion.
 place_facing() { # <face> <tx> <ty> <tz> <px> <py> <pz>
     local face=$1 tx=$2 ty=$3 tz=$4 px=$5 py=$6 pz=$7
-    local attempt reply=''
-    for attempt in 1 2 3; do
-        ctl command "execute in minecraft:the_end run kill @e[type=item,x=$tx,y=$ty,z=$tz,dx=2,dy=2,dz=2]" >/dev/null 2>&1 || true
+    local attempt reply='' held='' slot
+    for attempt in 1 2 3 4 5; do
+        # A mob (an End enderman spawns) or a stray drop at the click point eats the
+        # right-click: clear everything but the player around the support, re-seed the
+        # support and the target cell, then give and select the machine.
+        ctl command "execute in minecraft:the_end run kill @e[type=!player,x=$((tx-4)),y=$((ty-4)),z=$((tz-4)),dx=8,dy=8,dz=8]" >/dev/null 2>&1 || true
+        ctl command "execute in minecraft:the_end run setblock $DIR_SUPPORT 66 0 minecraft:stone" >/dev/null 2>&1 || true
+        ctl command "execute in minecraft:the_end run setblock $tx $ty $tz minecraft:air" >/dev/null 2>&1 || true
         ctl give "$BLOCK" 2 >/dev/null 2>&1 || true
         ctl wait 6 >/dev/null
-        ctl select "$BLOCK" >/dev/null 2>&1 || true
-        ctl wait 6 >/dev/null
+        # The give lands on a later tick on a slow runner: select until the hand holds it.
+        for slot in 1 2 3 4 5 6; do
+            ctl select "$BLOCK" >/dev/null 2>&1 || true
+            ctl wait 3 >/dev/null
+            held=$(ctl state 2>/dev/null | jq -r '.held.item // "none"')
+            [ "$held" = "$BLOCK" ] && break
+            ctl give "$BLOCK" 2 >/dev/null 2>&1 || true
+            ctl wait 5 >/dev/null
+        done
         ctl tp "$px" "$py" "$pz" >/dev/null
-        ctl look-at-block "$DIR_SUPPORT" 66 0 "$face" >/dev/null 2>&1 || true
         ctl wait 8 >/dev/null
-        reply=$(ctl place "$tx" "$ty" "$tz" 2>&1) || true
+        ctl look-at-block "$DIR_SUPPORT" 66 0 "$face" >/dev/null 2>&1 || true
+        ctl wait 10 >/dev/null
+        reply=$(ctl place "$tx" "$ty" "$tz" --item "$BLOCK" 2>&1) || true
         ctl wait 6 >/dev/null
         [ "$(ctl block "$tx" "$ty" "$tz" | jq -r '.block // "unknown"')" = "$BLOCK" ] && break
+        echo "  place attempt $attempt ($face): held=$held reply=$reply" >&2
     done
     printf '%s' "$reply"
 }
